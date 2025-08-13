@@ -1,0 +1,173 @@
+import React, { useState } from "react";
+import axios from "axios";
+import { Line } from "react-chartjs-2";
+import {
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  PointElement,
+  LineElement,
+  Title,
+  Tooltip,
+  Legend,
+} from "chart.js";
+import { MapContainer, TileLayer, Marker, Popup, useMapEvents } from "react-leaflet";
+import "leaflet/dist/leaflet.css";
+import "./Simulation.css";
+
+// Enregistrement de Chart.js
+ChartJS.register(
+  CategoryScale,
+  LinearScale,
+  PointElement,
+  LineElement,
+  Title,
+  Tooltip,
+  Legend
+);
+
+function LocationMarker({ onSelect }) {
+  const [position, setPosition] = useState(null);
+
+  useMapEvents({
+    click(e) {
+      const coords = {
+        latitude: e.latlng.lat,
+        longitude: e.latlng.lng,
+      };
+      setPosition(e.latlng);
+      onSelect(coords);
+    },
+  });
+
+  return position === null ? null : (
+    <Marker position={position}>
+      <Popup>Coordonnées sélectionnées</Popup>
+    </Marker>
+  );
+}
+
+function Simulation() {
+  const [weatherData, setWeatherData] = useState(null);
+  const [error, setError] = useState("");
+  const [coordinates, setCoordinates] = useState(null);
+  const [cityTemp, setCityTemp] = useState(null);
+  const [temp2050, setTemp2050] = useState(null);
+  const [temp2100, setTemp2100] = useState(null);
+  const [seaLevel2050, setSeaLevel2050] = useState(null);
+  const [seaLevel2100, setSeaLevel2100] = useState(null);
+
+  const handleMapClick = async ({ latitude, longitude }) => {
+    setCoordinates({ latitude, longitude });
+  
+    try {
+      const response = await axios.post(
+        "http://127.0.0.1:8000/get_climate_by_coordinates",
+        { latitude, longitude }
+      );
+  
+      const data = response.data;
+      setWeatherData(data);
+  
+      const cityName = data.name;
+      const predictionRes = await axios.post(
+        "http://127.0.0.1:8000/predict_temperature",
+        { city: cityName }
+      );
+  
+      const predictions = predictionRes.data;
+  
+      if (predictions.error) {
+        setError(predictions.error);
+        return;
+      }
+  
+      const temp2025 = predictions.temperature_2025;
+      const temp2050 = predictions.temperature_2050;
+      const temp2100 = predictions.temperature_2100;
+  
+      setCityTemp(temp2025);
+      setTemp2050(temp2050);
+      setTemp2100(temp2100);
+  
+      const seaLevel2050 = calculateSeaLevelRise(temp2050);
+      const seaLevel2100 = calculateSeaLevelRise(temp2100);
+  
+      setSeaLevel2050(seaLevel2050.toFixed(2));
+      setSeaLevel2100(seaLevel2100.toFixed(2));
+    } catch (err) {
+      setError("Erreur lors de la récupération des données.");
+      console.error(err);
+    }
+  };
+  
+
+  const calculateSeaLevelRise = (temp) => {
+    const baseLevel = 75;
+    const factor = 4;
+    const anomaly = temp - 14.0;
+    return baseLevel + factor * anomaly ** 2;
+  };
+
+  const data = {
+    labels: [2025, 2050, 2100],
+    datasets: [
+      {
+        label: "Température (°C)",
+        data: [cityTemp || 0, temp2050, temp2100],
+        borderColor: "red",
+        fill: false,
+        tension: 0.4,
+      },
+      {
+        label: "Niveau de la mer (mm)",
+        data: [0, seaLevel2050, seaLevel2100],
+        borderColor: "blue",
+        fill: false,
+        tension: 0.4,
+      },
+    ],
+  };
+
+  return (
+    <div className="simulation-container">
+      <h2>Simulation climatique</h2>
+
+      <div className="map-section">
+        <MapContainer center={[0, 0]} zoom={2} style={{ height: "100%", width: "100%" }}>
+          <TileLayer
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            attribution='&copy; <a href="http://osm.org/copyright">OpenStreetMap</a> contributors'
+          />
+          <LocationMarker onSelect={handleMapClick} />
+        </MapContainer>
+      </div>
+
+      {error && <p className="error-message">{error}</p>}
+
+      {weatherData && (
+        <>
+          <div className="info-block">
+            <h3>Météo actuelle à {weatherData.name}</h3>
+            <p><strong>Température :</strong> {weatherData.main.temp} °C</p>
+            <p><strong>Pression :</strong> {weatherData.main.pressure} hPa</p>
+            <p><strong>Humidité :</strong> {weatherData.main.humidity} %</p>
+            <p><strong>Conditions :</strong> {weatherData.weather[0].description}</p>
+          </div>
+
+          <div className="info-block">
+            <h3>Prévisions climatiques</h3>
+            <p>Température en 2050 : {temp2050} °C | Niveau de la mer : {seaLevel2050} mm</p>
+            <p>Température en 2100 : {temp2100} °C | Niveau de la mer : {seaLevel2100} mm</p>
+          </div>
+
+          <div className="graph-section">
+            <Line data={data} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default Simulation;

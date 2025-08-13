@@ -1,0 +1,45 @@
+# --- Chargement CSV au démarrage ---
+df = pd.read_csv("data/GlobalLandTemperaturesByCity.csv")
+df = df.dropna(subset=["AverageTemperature", "City"])
+df["dt"] = pd.to_datetime(df["dt"])
+df = df[df["dt"].dt.year >= 1900]
+
+# --- POST : prédiction par ville ---
+@app.post("/predict_temperature")
+def predict_temperature(request: CityRequest):
+    start = time.time()
+
+    # Affichage des villes disponibles pour débogage
+    print(f"[DEBUG] Villes disponibles: {df['City'].unique()}")
+
+    # Normalisation : retirer les espaces et mettre en minuscule
+    city_name = request.city.strip().lower()
+    city_df = df[df["City"].str.strip().str.lower() == city_name]
+
+    print(f"[DEBUG] Ville recherchée : {city_name}")
+    print(f"[DEBUG] Lignes trouvées pour cette ville: {len(city_df)}")
+
+    if city_df.empty:
+        return {"error": "Ville non trouvée"}
+
+    city_df = city_df.copy()  # <-- évite le warning
+    city_df["year"] = city_df["dt"].dt.year
+    grouped = city_df.groupby("year")["AverageTemperature"].mean().reset_index()
+
+    X = grouped["year"].values.reshape(-1, 1)
+    y = grouped["AverageTemperature"].values
+
+    model = LinearRegression()
+    model.fit(X, y)
+
+    pred_2025 = model.predict([[2025]])[0]
+    pred_2050 = model.predict([[2050]])[0]
+    pred_2100 = model.predict([[2100]])[0]
+
+    print("Total:", time.time() - start)
+    return {
+        "ville": request.city,
+        "temperature_2025": round(pred_2025, 2),
+        "temperature_2050": round(pred_2050, 2),
+        "temperature_2100": round(pred_2100, 2),
+    }
